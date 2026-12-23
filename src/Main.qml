@@ -281,6 +281,15 @@ ApplicationWindow {
                     }
 
                     Label {
+                        objectName: "prototypeWarning"
+                        Layout.fillWidth: true
+                        text: qsTr("Prototype: traffic protection has not been verified. Direct UDP and IPv6 expose your normal IP address.")
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: win.colorOf("yellow", theme.foreground)
+                    }
+
+                    Label {
                         Layout.fillWidth: true
                         visible: !backend.daemonConnected
                         text: qsTr("The Torman daemon is not connected. Start the torman user service.")
@@ -727,6 +736,82 @@ ApplicationWindow {
                         ColumnLayout {
                             width: settingsScroll.availableWidth
                             spacing: 12
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: networkColumn.implicitHeight + 32
+                                color: win.colorOf("lighter_background", Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06))
+                                radius: win.cardRadius
+                                border.color: win.colorOf("selection", theme.background)
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: networkColumn
+                                    anchors.fill: parent
+                                    anchors.margins: 16
+                                    spacing: 8
+                                    Label {
+                                        text: qsTr("Network")
+                                        font.bold: true
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Allow direct access to private IPv4 networks")
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Switch {
+                                            objectName: "allowLocalNetworkSwitch"
+                                            checked: backend.allowLocalNetwork
+                                            onToggled: backend.setAllowLocalNetwork(checked)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Allows direct access to 10/8, 172.16/12 and 192.168/16. Changes take effect after turning off and reconnecting.")
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        color: win.secondary
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Allow UDP directly")
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Switch {
+                                            objectName: "allowDirectUdpSwitch"
+                                            checked: backend.allowDirectUdp
+                                            onToggled: backend.setAllowDirectUdp(checked)
+                                        }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Allow IPv6 directly")
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                        }
+                                        Switch {
+                                            objectName: "allowDirectIpv6Switch"
+                                            checked: backend.allowDirectIpv6
+                                            onToggled: backend.setAllowDirectIpv6(checked)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Direct traffic bypasses Tor and reveals your normal IP. UDP DNS over IPv4 is redirected to Tor except for local network traffic. Reconnect to apply changes.")
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        color: win.colorOf("yellow", theme.foreground)
+                                    }
+                                }
+                            }
 
                             Rectangle {
                                 Layout.fillWidth: true

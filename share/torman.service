@@ -1,0 +1,11 @@
+[Unit]
+Description=Torman user daemon
+After=default.target
+
+[Service]
+ExecStart=%h/.local/bin/torman daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

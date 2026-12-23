@@ -15,12 +15,14 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <memory>
+#include <utility>
 
 #include "backend.h"
 #include "bridge.h"
@@ -252,6 +254,11 @@ public:
         });
     }
 
+    ~FakeTorServer() override {
+        for (QTcpSocket *socket : std::as_const(m_clients))
+            QObject::disconnect(socket, nullptr, this, nullptr);
+    }
+
     bool listen() { return m_server.listen(QHostAddress::LocalHost, 0); }
     quint16 port() const { return m_server.serverPort(); }
 
@@ -427,6 +434,9 @@ private slots:
 
         Config config;
         config.useBridges = true;
+        config.allowLocalNetwork = false;
+        config.allowDirectUdp = false;
+        config.allowDirectIpv6 = false;
         config.bridges = {"obfs4 1.2.3.4:443 FP cert=x", "1.2.3.4:443 FP"};
         config.language = "ru";
         QVERIFY2(config.save(&error), qPrintable(error));
@@ -440,6 +450,9 @@ private slots:
         const QJsonObject saved = QJsonDocument::fromJson(readFile(Paths::configFile()).toUtf8()).object();
         QCOMPARE(saved.value("version").toInt(), 1);
         QCOMPARE(saved.value("useBridges").toBool(), true);
+        QCOMPARE(saved.value("allowLocalNetwork").toBool(true), false);
+        QCOMPARE(saved.value("allowDirectUdp").toBool(true), false);
+        QCOMPARE(saved.value("allowDirectIpv6").toBool(true), false);
         QCOMPARE(saved.value("language").toString(), QString("ru"));
         QCOMPARE(saved.value("bridges").toArray().size(), 2);
 
@@ -453,6 +466,7 @@ private slots:
                       R"("bridges":["Bridge obfs4 1.2.3.4:443 FP","obfs4 1.2.3.4:443 FP",42,""]})"));
         const Config sanitized = Config::load(&error);
         QVERIFY(error.isEmpty());
+        QVERIFY(sanitized.allowLocalNetwork);
         QCOMPARE(sanitized.language, QString("auto"));
         QCOMPARE(sanitized.bridges, QStringList({"obfs4 1.2.3.4:443 FP"}));
 
@@ -819,6 +833,70 @@ private slots:
     }
 
     // ── Daemon + ControlPort integration (fake Tor, fake sudo) ──────────
+    void realTorControlPortOffline() {
+        const QString torBinary = QStandardPaths::findExecutable("tor");
+        if (torBinary.isEmpty())
+            QSKIP("Tor is not installed; real ControlPort integration test skipped");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString password = QStringLiteral("torman-test-password");
+        QProcess hash;
+        hash.start(torBinary, {"--hash-password", password});
+        QVERIFY(hash.waitForFinished(10000));
+        QCOMPARE(hash.exitCode(), 0);
+        const QString hashed = QString::fromUtf8(hash.readAllStandardOutput()).trimmed();
+        QVERIFY(hashed.startsWith("16:"));
+
+        const QString portFile = dir.path() + "/control-port";
+        const QString torrc = dir.path() + "/torrc";
+        QVERIFY(write(torrc, ""));
+        QProcess tor;
+        tor.setProcessChannelMode(QProcess::MergedChannels);
+        tor.start(torBinary, {"-f", torrc, "--DataDirectory", dir.path() + "/data",
+                              "--SocksPort", "0", "--DisableNetwork", "1",
+                              "--ControlPort", "auto", "--ControlPortWriteToFile", portFile,
+                              "--HashedControlPassword", hashed});
+        QVERIFY(tor.waitForStarted(5000));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(portFile) || tor.state() == QProcess::NotRunning, 10000);
+        QVERIFY2(QFile::exists(portFile), tor.readAll().constData());
+        const QString address = readFile(portFile).trimmed();
+        const int port = address.section(':', -1).toInt();
+        QVERIFY(port > 0 && port <= 65535);
+
+        TorControl control;
+        QString error;
+        connect(&control, &TorControl::errorOccurred, this, [&error](const QString &message) { error = message; });
+        control.connectTor("127.0.0.1", quint16(port), password);
+        QTRY_VERIFY_WITH_TIMEOUT(control.isConnected() || !error.isEmpty(), 5000);
+        QVERIFY2(control.isConnected(), qPrintable(error));
+
+        bool done = false;
+        bool ok = false;
+        QStringList response;
+        control.command("GETINFO status/bootstrap-phase", [&](bool success, const QStringList &lines, const QString &failure) {
+            ok = success;
+            response = lines;
+            error = failure;
+            done = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        QVERIFY2(ok, qPrintable(error));
+        QVERIFY(response.join('\n').contains("status/bootstrap-phase="));
+
+        done = false;
+        control.command("SETCONF UseBridges=0", [&](bool success, const QStringList &, const QString &failure) {
+            ok = success;
+            error = failure;
+            done = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
+        QVERIFY2(ok, qPrintable(error));
+        control.disconnectTor();
+        tor.terminate();
+        QVERIFY(tor.waitForFinished(5000));
+    }
+
     void daemonToggleReportsProgressAndNewnym() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -832,6 +910,11 @@ private slots:
         env.set("TORMAN_SYSTEMCTL", systemctlPath.toUtf8());
         env.set("TORMAN_TOR_UID", "1234");
         env.set("TORMAN_CONTROL_PASSWORD", "secret");
+
+        Config strictConfig;
+        strictConfig.allowDirectUdp = false;
+        strictConfig.allowDirectIpv6 = false;
+        QVERIFY(strictConfig.save());
 
         FakeTorServer tor;
         QVERIFY(tor.listen());
@@ -860,6 +943,11 @@ private slots:
         QCOMPARE(TorStatus::fromJson(response.result).state, QString("connecting"));
 
         QTRY_VERIFY_WITH_TIMEOUT(tor.sawCommand("AUTHENTICATE \"secret\""), 5000);
+        QVERIFY(readFile(helperLog).contains("-A TOR_FILTER -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 -j ACCEPT"));
+        QVERIFY(readFile(helperLog).contains("-I OUTPUT 1 -m comment --comment torman-ipv6 -j DROP"));
+        QVERIFY(!readFile(helperLog).contains("-A TOR_FILTER -p tcp --dport 9050 -j ACCEPT"));
+        QVERIFY(!readFile(helperLog).contains("-A TOR_FILTER -p tcp --dport 9040 -j ACCEPT"));
+        QVERIFY(!readFile(helperLog).contains("-A TOR_FILTER -p udp --dport 5353 -j ACCEPT"));
         QTRY_VERIFY_WITH_TIMEOUT(tor.sawCommand("SETEVENTS STATUS_CLIENT NOTICE WARN ERR"), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(tor.sawCommand("SETCONF UseBridges=0"), 5000);
         QTRY_VERIFY_WITH_TIMEOUT(tor.sawCommand("SETCONF Bridge"), 5000);
@@ -899,7 +987,7 @@ private slots:
         // Saving bridges and applying them updates Tor over ControlPort.
         Config config;
         config.useBridges = true;
-        config.bridges = {"obfs4 192.0.2.1:443 ABCD1234 cert=abc iat-mode=0"};
+        config.bridges = {"192.0.2.1:443 ABCD1234"};
         config.language = "en";
         QVERIFY2(config.save(&error), qPrintable(error));
         tor.phaseProgress = 75;
@@ -907,7 +995,7 @@ private slots:
         response = client.sendSync("apply");
         QVERIFY2(response.ok, qPrintable(response.error));
         QTRY_VERIFY_WITH_TIMEOUT(
-            tor.sawCommand("SETCONF UseBridges=1 Bridge=\"obfs4 192.0.2.1:443 ABCD1234 cert=abc iat-mode=0\""),
+            tor.sawCommand("SETCONF UseBridges=1 Bridge=\"192.0.2.1:443 ABCD1234\""),
             5000);
         QTRY_VERIFY_WITH_TIMEOUT(latest.useBridges && latest.bridgeCount == 1, 5000);
         QTRY_VERIFY_WITH_TIMEOUT(latest.state == "connecting" && latest.progress == 75, 5000);
@@ -921,8 +1009,25 @@ private slots:
         QCOMPARE(off.errorCode, QString());
         QCOMPARE(off.detail, QString());
         QTRY_VERIFY_WITH_TIMEOUT(readFile(helperLog).contains("systemctl stop tor"), 5000);
+        QVERIFY(readFile(helperLog).contains("-D OUTPUT -m comment --comment torman-ipv6 -j DROP"));
+        QVERIFY(!readFile(helperLog).contains("ip6tables -D OUTPUT -j DROP"));
         QTRY_VERIFY_WITH_TIMEOUT(latest.state == "off", 5000);
         QTest::qWait(120);
+
+        // The private-network exception can be disabled for the next start.
+        config.useBridges = false;
+        config.allowLocalNetwork = false;
+        QVERIFY(config.save(&error));
+        QVERIFY(write(helperLog, ""));
+        response = client.sendSync("on");
+        QVERIFY2(response.ok, qPrintable(response.error));
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(helperLog).contains("systemctl start tor"), 5000);
+        const QString restrictedLog = readFile(helperLog);
+        QVERIFY(!restrictedLog.contains("10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"));
+        QVERIFY(restrictedLog.contains("-A TOR_FILTER -d 127.0.0.0/8 -j ACCEPT"));
+        response = client.sendSync("off");
+        QVERIFY2(response.ok, qPrintable(response.error));
+        QTRY_VERIFY_WITH_TIMEOUT(readFile(helperLog).contains("systemctl stop tor"), 5000);
 
         client.disconnectFromDaemon();
         daemon.reset();

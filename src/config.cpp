@@ -32,6 +32,9 @@ Config Config::load(QString *error) {
     }
     const QJsonObject object = document.object();
     config.useBridges = object.value("useBridges").toBool(false);
+    config.allowLocalNetwork = object.value("allowLocalNetwork").toBool(true);
+    config.allowDirectUdp = object.value("allowDirectUdp").toBool(true);
+    config.allowDirectIpv6 = object.value("allowDirectIpv6").toBool(true);
     const QString language = object.value("language").toString("auto");
     config.language = (language == "ru" || language == "en") ? language : QStringLiteral("auto");
     const QJsonArray bridges = object.value("bridges").toArray();
@@ -58,6 +61,9 @@ bool Config::save(QString *error) const {
     QJsonObject object;
     object.insert("version", 1);
     object.insert("useBridges", useBridges);
+    object.insert("allowLocalNetwork", allowLocalNetwork);
+    object.insert("allowDirectUdp", allowDirectUdp);
+    object.insert("allowDirectIpv6", allowDirectIpv6);
     object.insert("bridges", bridgeArray);
     object.insert("language", language == "ru" || language == "en" ? language : QStringLiteral("auto"));
 
@@ -80,5 +86,7 @@ bool Config::save(QString *error) const {
 }
 
 bool Config::operator==(const Config &other) const {
-    return useBridges == other.useBridges && bridges == other.bridges && language == other.language;
+    return useBridges == other.useBridges && allowLocalNetwork == other.allowLocalNetwork
+        && allowDirectUdp == other.allowDirectUdp && allowDirectIpv6 == other.allowDirectIpv6
+        && bridges == other.bridges && language == other.language;
 }

@@ -7,6 +7,9 @@
 // only needs one file.
 struct Config {
     bool useBridges = false;
+    bool allowLocalNetwork = true;
+    bool allowDirectUdp = true;
+    bool allowDirectIpv6 = true;
     QStringList bridges;
     QString language = QStringLiteral("auto");
 

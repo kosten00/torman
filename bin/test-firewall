@@ -1,0 +1,185 @@
+#!/bin/bash
+set -euo pipefail
+
+# All firewall commands below run in a new user and network namespace.
+# The two network namespaces have no route to the host or the internet.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+"$root/bin/build"
+export TORMAN_TEST_BINARY="$root/build/torman"
+export TORMAN_TEST_ROOT="$root"
+unshare --user --map-root-user --map-auto --net bash -se <<'SCRIPT'
+set -euo pipefail
+tmp="$(mktemp -d)"
+daemon_pid=""
+peer_pid=""
+server_pid=""
+redirect_pid=""
+dns_pid=""
+cleanup() {
+    for pid in "$server_pid" "$redirect_pid" "$dns_pid" "$peer_pid"; do
+        if [[ -n "$pid" ]]; then
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        fi
+    done
+    if [[ -n "$daemon_pid" ]]; then
+        kill "$daemon_pid" 2>/dev/null || true
+        wait "$daemon_pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+
+cat > "$tmp/sudo" <<'HELPER'
+#!/bin/bash
+set -euo pipefail
+[[ "$1" == "-n" ]]
+shift
+request="$*"
+if [[ "$1" == "$TORMAN_SYSTEMCTL" ]]; then
+    request="/usr/bin/systemctl ${*:2}"
+fi
+while IFS= read -r allowed; do
+    if [[ "$request" == "$allowed" ]]; then
+        exec "$@"
+    fi
+done < "$TORMAN_TEST_DIR/allowed"
+echo "Command missing from installer sudoers: $*" >&2
+exit 1
+HELPER
+cat > "$tmp/systemctl" <<'HELPER'
+#!/bin/bash
+set -euo pipefail
+case "$1" in
+    is-active) exit 3 ;;
+    start|stop) touch "$TORMAN_TEST_DIR/$1" ;;
+    *) exit 1 ;;
+esac
+HELPER
+chmod +x "$tmp/sudo" "$tmp/systemctl"
+export TORMAN_TEST_DIR="$tmp"
+export TORMAN_CONFIG_DIR="$tmp/config"
+export TORMAN_RUNTIME_DIR="$tmp/runtime"
+export TORMAN_SUDO="$tmp/sudo"
+export TORMAN_SYSTEMCTL="$tmp/systemctl"
+export TORMAN_TOR_UID=1234
+export TORMAN_CONTROL_PORT=9
+export TORMAN_CONTROL_PASSWORD=test
+mkdir -p "$TORMAN_CONFIG_DIR"
+printf '%s\n' '{"allowDirectUdp":false,"allowDirectIpv6":false}' > "$TORMAN_CONFIG_DIR/config.json"
+python3 "$TORMAN_TEST_ROOT/scripts/sudoers.py" tester 1234 |
+    sed -n 's/^tester ALL=(root) NOPASSWD: //; s/\\,/,/g; /^\/usr\/bin\//p' > "$tmp/allowed"
+
+# A veth pair connects only to a second isolated namespace. The echo server
+# identifies whether a connection reached the peer or the local redirect.
+ip link set lo up
+unshare --net sleep 120 &
+peer_pid=$!
+for _ in {1..100}; do
+    [[ "$(readlink "/proc/$peer_pid/ns/net")" != "$(readlink /proc/self/ns/net)" ]] && break
+    kill -0 "$peer_pid"
+    sleep 0.02
+done
+[[ "$(readlink "/proc/$peer_pid/ns/net")" != "$(readlink /proc/self/ns/net)" ]]
+ip link add test0 type veth peer name test1
+ip link set test1 netns "$peer_pid"
+ip addr add 198.18.0.1/24 dev test0
+ip link set test0 up
+nsenter -t "$peer_pid" -n ip link set lo up
+nsenter -t "$peer_pid" -n ip addr add 198.18.0.2/24 dev test1
+nsenter -t "$peer_pid" -n ip link set test1 up
+cat > "$tmp/server.py" <<'PY'
+import socket
+import sys
+import select
+
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind((sys.argv[1], int(sys.argv[2])))
+listener.listen()
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+udp.bind((sys.argv[1], int(sys.argv[2])))
+while True:
+    ready, _, _ = select.select([listener, udp], [], [])
+    for sock in ready:
+        if sock is udp:
+            _, addr = udp.recvfrom(1024)
+            udp.sendto(sys.argv[3].encode(), addr)
+        else:
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(sys.argv[3].encode())
+PY
+chmod 755 "$tmp"
+nsenter -t "$peer_pid" -n python3 "$tmp/server.py" 198.18.0.2 9050 peer &
+server_pid=$!
+python3 "$tmp/server.py" 127.0.0.1 9040 redirect &
+redirect_pid=$!
+python3 "$tmp/server.py" 127.0.0.1 5353 dns &
+dns_pid=$!
+cat > "$tmp/probe.py" <<'PY'
+import socket
+import sys
+
+try:
+    if sys.argv[2] == "udp":
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as conn:
+            conn.settimeout(1)
+            conn.sendto(b"test", ("198.18.0.2", int(sys.argv[3])))
+            result = conn.recv(32).decode()
+    else:
+        with socket.create_connection(("198.18.0.2", int(sys.argv[3])), timeout=1) as conn:
+            result = conn.recv(32).decode()
+except OSError:
+    result = "blocked"
+if result != sys.argv[1]:
+    raise SystemExit("expected %s, got %s" % (sys.argv[1], result))
+PY
+sleep 0.2
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" peer tcp 9050
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" peer udp 9050
+
+# Verify that disabling Torman never deletes someone else's IPv6 rule.
+ip6tables -A OUTPUT -j DROP
+"$TORMAN_TEST_BINARY" daemon >"$tmp/daemon.log" 2>&1 &
+daemon_pid=$!
+for _ in {1..100}; do
+    [[ -S "$tmp/runtime/control.sock" ]] && break
+    kill -0 "$daemon_pid"
+    sleep 0.05
+done
+[[ -S "$tmp/runtime/control.sock" ]]
+"$TORMAN_TEST_BINARY" on >/dev/null
+for _ in {1..200}; do
+    [[ -e "$tmp/start" ]] && break
+    sleep 0.05
+done
+[[ -e "$tmp/start" ]] || { "$TORMAN_TEST_BINARY" status --json >&2; cat "$tmp/daemon.log" >&2; exit 1; }
+iptables -t nat -C OUTPUT -j TOR_TRANS
+iptables -C OUTPUT -j TOR_FILTER
+iptables -C TOR_FILTER -o lo -j ACCEPT
+iptables -C TOR_FILTER -j DROP
+if iptables -C TOR_FILTER -p tcp --dport 9050 -j ACCEPT 2>/dev/null; then
+    echo "Unexpected unrestricted port exception" >&2
+    exit 1
+fi
+ip6tables -C OUTPUT -m comment --comment torman-ipv6 -j DROP
+# A new TCP connection is redirected, never sent directly to the peer.
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" redirect tcp 9050
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" blocked udp 9050
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" dns udp 53
+"$TORMAN_TEST_BINARY" off >/dev/null
+for _ in {1..200}; do
+    [[ -e "$tmp/stop" ]] && break
+    sleep 0.05
+done
+[[ -e "$tmp/stop" ]]
+ip6tables -C OUTPUT -j DROP
+if ip6tables -C OUTPUT -m comment --comment torman-ipv6 -j DROP 2>/dev/null; then
+    echo "Torman IPv6 rule was not removed" >&2
+    exit 1
+fi
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" peer tcp 9050
+setpriv --reuid=1 --regid=1 --clear-groups python3 "$tmp/probe.py" peer udp 9050
+echo "Isolated firewall, TCP redirect, UDP blocking and DNS redirect tests passed."
+SCRIPT

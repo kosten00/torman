@@ -23,6 +23,9 @@ class Backend : public QObject {
     Q_PROPERTY(QString errorCode READ errorCode NOTIFY statusChanged)
     Q_PROPERTY(QString errorDetail READ errorDetail NOTIFY statusChanged)
     Q_PROPERTY(bool useBridges READ useBridges NOTIFY configChanged)
+    Q_PROPERTY(bool allowLocalNetwork READ allowLocalNetwork NOTIFY configChanged)
+    Q_PROPERTY(bool allowDirectUdp READ allowDirectUdp NOTIFY configChanged)
+    Q_PROPERTY(bool allowDirectIpv6 READ allowDirectIpv6 NOTIFY configChanged)
     Q_PROPERTY(QStringList bridges READ bridges NOTIFY configChanged)
     Q_PROPERTY(QString languageSetting READ languageSetting NOTIFY languageChanged)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)
@@ -44,6 +47,9 @@ public:
     QString errorCode() const { return m_status.errorCode; }
     QString errorDetail() const { return m_status.detail; }
     bool useBridges() const { return m_config.useBridges; }
+    bool allowLocalNetwork() const { return m_config.allowLocalNetwork; }
+    bool allowDirectUdp() const { return m_config.allowDirectUdp; }
+    bool allowDirectIpv6() const { return m_config.allowDirectIpv6; }
     QStringList bridges() const { return m_config.bridges; }
     QString languageSetting() const { return m_config.language; }
     QString language() const { return Paths::resolveLanguage(m_config.language); }
@@ -62,6 +68,9 @@ public:
     Q_INVOKABLE void newIdentity();
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void setUseBridges(bool value);
+    Q_INVOKABLE void setAllowLocalNetwork(bool value);
+    Q_INVOKABLE void setAllowDirectUdp(bool value);
+    Q_INVOKABLE void setAllowDirectIpv6(bool value);
     Q_INVOKABLE bool addBridges(const QString &text);
     Q_INVOKABLE void removeBridge(int index);
     Q_INVOKABLE void clearBridges();

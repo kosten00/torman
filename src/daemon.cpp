@@ -354,7 +354,8 @@ void TormanDaemon::handleRequest(QLocalSocket *socket, const QJsonObject &reques
     } else if (cmd == "apply") {
         const Config oldConfig = m_config;
         loadConfig();
-        const QString bridgeProblem = BridgeValidator::missingTransport(m_config.bridges);
+        const QString bridgeProblem = m_config.useBridges
+            ? BridgeValidator::missingTransport(m_config.bridges) : QString();
         if (m_config.useBridges && m_config.bridges.isEmpty()) {
             // Keep the in-memory config as loaded only after reporting, so an
             // invalid manual edit doesn't stop the running tunnel silently.
@@ -367,7 +368,7 @@ void TormanDaemon::handleRequest(QLocalSocket *socket, const QJsonObject &reques
             replyError(socket, id, QStringLiteral("unsupported_transport"), bridgeProblem);
             return;
         }
-        for (const QString &bridge : m_config.bridges) {
+        for (const QString &bridge : m_config.useBridges ? m_config.bridges : QStringList{}) {
             const BridgeCheck check = BridgeValidator::checkLine(bridge);
             if (!check.ok) {
                 m_config = oldConfig;
@@ -436,8 +437,9 @@ void TormanDaemon::enable() {
     setState("connecting");
 
     const bool bridgesProblem = m_config.useBridges && m_config.bridges.isEmpty();
-    const QString missing = BridgeValidator::missingTransport(m_config.bridges);
-    for (const QString &bridge : m_config.bridges) {
+    const QString missing = m_config.useBridges
+        ? BridgeValidator::missingTransport(m_config.bridges) : QString();
+    for (const QString &bridge : m_config.useBridges ? m_config.bridges : QStringList{}) {
         if (!BridgeValidator::checkLine(bridge).ok) {
             setError(QStringLiteral("invalid_bridge"), bridge);
             return;
@@ -472,8 +474,10 @@ void TormanDaemon::startFirewallAndTor(int generation) {
     add({"-t", "nat", "-F", "TOR_TRANS"}, true);
     add({"-t", "nat", "-A", "TOR_TRANS", "-m", "owner", "--uid-owner", uidString, "-j", "RETURN"}, true);
     add({"-t", "nat", "-A", "TOR_TRANS", "-o", "lo", "-j", "RETURN"}, true);
-    add({"-t", "nat", "-A", "TOR_TRANS", "-d",
-         "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", "-j", "RETURN"}, true);
+    add({"-t", "nat", "-A", "TOR_TRANS", "-d", "127.0.0.0/8", "-j", "RETURN"}, true);
+    if (m_config.allowLocalNetwork)
+        add({"-t", "nat", "-A", "TOR_TRANS", "-d",
+             "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", "-j", "RETURN"}, true);
     add({"-t", "nat", "-A", "TOR_TRANS", "-p", "udp", "--dport", "53", "-j", "REDIRECT",
          "--to-ports", "5353"}, true);
     add({"-t", "nat", "-A", "TOR_TRANS", "-p", "tcp", "--syn", "-j", "REDIRECT", "--to-ports", "9040"}, true);
@@ -483,15 +487,20 @@ void TormanDaemon::startFirewallAndTor(int generation) {
     add({"-F", "TOR_FILTER"}, true);
     add({"-A", "TOR_FILTER", "-m", "owner", "--uid-owner", uidString, "-j", "ACCEPT"}, true);
     add({"-A", "TOR_FILTER", "-o", "lo", "-j", "ACCEPT"}, true);
-    add({"-A", "TOR_FILTER", "-d", "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", "-j", "ACCEPT"}, true);
-    add({"-A", "TOR_FILTER", "-p", "tcp", "--dport", "9040", "-j", "ACCEPT"}, true);
-    add({"-A", "TOR_FILTER", "-p", "udp", "--dport", "5353", "-j", "ACCEPT"}, true);
-    add({"-A", "TOR_FILTER", "-p", "tcp", "--dport", "9050", "-j", "ACCEPT"}, true);
+    add({"-A", "TOR_FILTER", "-d", "127.0.0.0/8", "-j", "ACCEPT"}, true);
+    if (m_config.allowLocalNetwork)
+        add({"-A", "TOR_FILTER", "-d", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16", "-j", "ACCEPT"}, true);
+    if (m_config.allowDirectUdp)
+        add({"-A", "TOR_FILTER", "-p", "udp", "-j", "ACCEPT"}, true);
+    // Redirected traffic and local Tor ports use loopback, already accepted
+    // above. Accepting these destination ports globally would also permit
+    // unredirected connections to remote hosts on the same ports.
     add({"-A", "TOR_FILTER", "-j", "DROP"}, true);
     add({"-D", "OUTPUT", "-j", "TOR_FILTER"}, false);
     add({"-I", "OUTPUT", "1", "-j", "TOR_FILTER"}, true);
-    steps.append(Step{{ip6t, "-D", "OUTPUT", "-j", "DROP"}, false, QStringLiteral("ip6_cleanup")});
-    steps.append(Step{{ip6t, "-I", "OUTPUT", "1", "-j", "DROP"}, true, QStringLiteral("ip6_block")});
+    steps.append(Step{{ip6t, "-D", "OUTPUT", "-m", "comment", "--comment", "torman-ipv6", "-j", "DROP"}, false, QStringLiteral("ip6_cleanup")});
+    if (!m_config.allowDirectIpv6)
+        steps.append(Step{{ip6t, "-I", "OUTPUT", "1", "-m", "comment", "--comment", "torman-ipv6", "-j", "DROP"}, true, QStringLiteral("ip6_block")});
     steps.append(Step{{systemctlCommand(), "start", "tor"}, true, QStringLiteral("start_tor")});
 
     runSteps(steps, 0, generation, [this, generation](bool ok, const QString &error) {
@@ -589,7 +598,7 @@ void TormanDaemon::disable() {
     add({"-D", "OUTPUT", "-j", "TOR_FILTER"});
     add({"-F", "TOR_FILTER"});
     add({"-X", "TOR_FILTER"});
-    steps.append(Step{{ip6t, "-D", "OUTPUT", "-j", "DROP"}, false, {}});
+    steps.append(Step{{ip6t, "-D", "OUTPUT", "-m", "comment", "--comment", "torman-ipv6", "-j", "DROP"}, false, {}});
     steps.append(Step{{systemctlCommand(), "stop", "tor"}, true, QStringLiteral("stop_tor")});
     runSteps(steps, 0, generation, [this, generation](bool ok, const QString &error) {
         if (!ok && generation == m_generation)

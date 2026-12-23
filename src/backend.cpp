@@ -211,6 +211,45 @@ void Backend::setUseBridges(bool value) {
     emit configChanged();
 }
 
+void Backend::setAllowLocalNetwork(bool value) {
+    if (m_config.allowLocalNetwork == value)
+        return;
+    const bool previous = m_config.allowLocalNetwork;
+    m_config.allowLocalNetwork = value;
+    if (!saveConfig()) {
+        m_config.allowLocalNetwork = previous;
+        emit configChanged();
+        return;
+    }
+    emit configChanged();
+}
+
+void Backend::setAllowDirectUdp(bool value) {
+    if (m_config.allowDirectUdp == value)
+        return;
+    const bool previous = m_config.allowDirectUdp;
+    m_config.allowDirectUdp = value;
+    if (!saveConfig()) {
+        m_config.allowDirectUdp = previous;
+        emit configChanged();
+        return;
+    }
+    emit configChanged();
+}
+
+void Backend::setAllowDirectIpv6(bool value) {
+    if (m_config.allowDirectIpv6 == value)
+        return;
+    const bool previous = m_config.allowDirectIpv6;
+    m_config.allowDirectIpv6 = value;
+    if (!saveConfig()) {
+        m_config.allowDirectIpv6 = previous;
+        emit configChanged();
+        return;
+    }
+    emit configChanged();
+}
+
 bool Backend::addBridges(const QString &text) {
     const QStringList lines = BridgeValidator::normalizeInput(text);
     if (lines.isEmpty()) {
