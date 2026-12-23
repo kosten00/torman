@@ -1,0 +1,16 @@
+{
+  "title": "Tor VPN",
+  "off": "OFF",
+  "on": "ON",
+  "connecting": "Connecting",
+  "error": "ERROR",
+  "errorPrefix": "Error: %1",
+  "turnOn": "Turn on VPN",
+  "turnOff": "Turn off VPN",
+  "newCircuit": "New circuit",
+  "openWindow": "Open window",
+  "tooltipOff": "Tor VPN: off · left click to turn on, right click for menu",
+  "tooltipConnecting": "Tor VPN: connecting… · left click to cancel",
+  "tooltipOn": "Tor VPN: on · left click to turn off, right click for menu",
+  "tooltipError": "Tor VPN: error · left click to turn off, right click for menu"
+}

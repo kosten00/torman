@@ -1,0 +1,16 @@
+{
+  "title": "Tor VPN",
+  "off": "ВЫКЛ",
+  "on": "ВКЛ",
+  "connecting": "Подключение",
+  "error": "ОШИБКА",
+  "errorPrefix": "Ошибка: %1",
+  "turnOn": "Включить VPN",
+  "turnOff": "Выключить VPN",
+  "newCircuit": "Новая цепь",
+  "openWindow": "Открыть окно",
+  "tooltipOff": "Tor VPN: выключен · ЛКМ — включить, ПКМ — меню",
+  "tooltipConnecting": "Tor VPN: подключение… · ЛКМ — отменить",
+  "tooltipOn": "Tor VPN: включён · ЛКМ — выключить, ПКМ — меню",
+  "tooltipError": "Tor VPN: ошибка · ЛКМ — выключить, ПКМ — меню"
+}

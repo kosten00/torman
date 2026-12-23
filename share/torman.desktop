@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Torman
+Comment=Manage Tor VPN and bridges
+Comment[ru]=Управление Tor VPN и мостами
+Exec=torman open
+Icon=torman
+Terminal=false
+Categories=Utility;
+StartupWMClass=torman

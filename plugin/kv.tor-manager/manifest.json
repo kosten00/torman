@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "kv.tor-manager",
+  "name": "Tor Manager",
+  "version": "1.0.0",
+  "author": "kv",
+  "description": "Tor VPN toggle with live bootstrap progress, bridges and log window",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Tor Manager",
+    "description": "Tor VPN on/off with live progress and bridge access",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
