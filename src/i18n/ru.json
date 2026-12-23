@@ -1,5 +1,6 @@
 {
-  "%1 bridges configured": "Настроено мостов: %1",
+  "Bridges off (%1 saved)": "Мосты выключены (сохранено: %1)",
+  "Using %1 bridges": "Используются мосты: %1",
   "%1: %2": "%1: %2",
   "About": "О программе",
   "Allow direct access to private IPv4 networks": "Разрешить прямой доступ к локальным сетям IPv4",
@@ -76,7 +77,8 @@
   "The Torman daemon is not connected. Start the torman user service.": "Демон Torman не подключён. Запустите пользовательскую службу torman.",
   "The Torman daemon is not running.": "Демон Torman не запущен.",
   "The helper for transport %1 is not installed.": "Не установлен помощник для транспорта %1.",
-  "Those bridges are already in the list.": "Эти мосты уже есть в списке.",
+  "Those bridges are already saved; bridge use is enabled.": "Эти мосты уже сохранены; использование мостов включено.",
+  "Bridge settings saved for the next connection.": "Настройки мостов сохранены для следующего подключения.",
   "This removes all saved bridges. Tor is not changed until you apply the settings.": "Все сохранённые мосты будут удалены. Настройки Tor не изменятся, пока вы их не примените.",
   "Tor control connection failed: %1": "Ошибка подключения к управляющему порту Tor: %1",
   "Tor could not bootstrap: %1": "Tor не смог выполнить bootstrap: %1",

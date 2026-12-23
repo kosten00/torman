@@ -53,7 +53,7 @@ ApplicationWindow {
             text = qsTr("Invalid bridge line: %1").arg(detail)
             break
         case "no_new_bridges":
-            text = qsTr("Those bridges are already in the list.")
+            text = qsTr("Those bridges are already saved; bridge use is enabled.")
             break
         case "bridges_added":
             text = qsTr("Added bridges: %1").arg(detail)
@@ -66,6 +66,9 @@ ApplicationWindow {
             break
         case "bridges_applied":
             text = qsTr("Bridges applied to Tor.")
+            break
+        case "bridges_saved":
+            text = qsTr("Bridge settings saved for the next connection.")
             break
         case "no_bridges":
             text = qsTr("Bridges are enabled, but no bridges are configured.")
@@ -222,7 +225,9 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("%1 bridges configured").arg(backend.bridges.length)
+                                text: backend.useBridges
+                                      ? qsTr("Using %1 bridges").arg(backend.bridges.length)
+                                      : qsTr("Bridges off (%1 saved)").arg(backend.bridges.length)
                                 color: win.secondary
                                 elide: Text.ElideRight
                             }
@@ -489,7 +494,14 @@ ApplicationWindow {
                                             objectName: "applyBridgesButton"
                                             text: qsTr("Apply bridges")
                                             highlighted: true
-                                            onClicked: backend.applyBridges()
+                                            onClicked: {
+                                                if (bridgeInput.text.trim().length > 0) {
+                                                    if (!backend.addBridges(bridgeInput.text))
+                                                        return
+                                                    bridgeInput.text = ""
+                                                }
+                                                backend.applyBridges()
+                                            }
                                         }
 
                                         Label {

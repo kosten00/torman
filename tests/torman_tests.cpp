@@ -1216,6 +1216,20 @@ private slots:
         QTRY_COMPARE(backend.noticeCode(), QString("bridges_added"));
         QTRY_COMPARE(noticeLabel->property("text").toString(), QString("Added bridges: 2"));
         QCOMPARE(Config::load().bridges, backend.bridges());
+        QVERIFY(backend.useBridges());
+        QVERIFY(Config::load().useBridges);
+        backend.setUseBridges(false);
+        QVERIFY(backend.addBridges("1.2.3.4:443 FFFF"));
+        QVERIFY(backend.useBridges());
+        QCOMPARE(backend.bridges().size(), 2);
+
+        backend.setUseBridges(false);
+        input->setProperty("text", QStringLiteral("1.2.3.4:443 FFFF"));
+        auto *applyButton = item(window->contentItem(), "applyBridgesButton");
+        QVERIFY(applyButton);
+        QVERIFY(QMetaObject::invokeMethod(applyButton, "clicked"));
+        QTRY_COMPARE(input->property("text").toString(), QString());
+        QVERIFY(backend.useBridges());
 
         QVERIFY(!backend.addBridges("bogus 1.2.3.4:443 FP"));
         QCOMPARE(backend.noticeCode(), QString("invalid_bridge"));

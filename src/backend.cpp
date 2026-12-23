@@ -205,9 +205,13 @@ void Backend::refresh() {
 void Backend::setUseBridges(bool value) {
     if (m_config.useBridges == value)
         return;
+    const bool previous = m_config.useBridges;
     m_config.useBridges = value;
-    if (!saveConfig())
+    if (!saveConfig()) {
+        m_config.useBridges = previous;
+        emit configChanged();
         return;
+    }
     emit configChanged();
 }
 
@@ -262,6 +266,7 @@ bool Backend::addBridges(const QString &text) {
             return false;
         }
     }
+    const Config previous = m_config;
     int added = 0;
     for (const QString &line : lines) {
         if (!m_config.bridges.contains(line)) {
@@ -269,14 +274,17 @@ bool Backend::addBridges(const QString &text) {
             ++added;
         }
     }
-    if (added == 0) {
-        setNotice(QStringLiteral("no_new_bridges"));
+    m_config.useBridges = true;
+    if (!saveConfig()) {
+        m_config = previous;
+        emit configChanged();
         return false;
     }
-    if (!saveConfig())
-        return false;
     emit configChanged();
-    setNotice(QStringLiteral("bridges_added"), QString::number(added));
+    if (added == 0)
+        setNotice(QStringLiteral("no_new_bridges"));
+    else
+        setNotice(QStringLiteral("bridges_added"), QString::number(added));
     return true;
 }
 
@@ -316,7 +324,8 @@ void Backend::applyBridges() {
             return;
         }
         applyStatus(TorStatus::fromJson(result));
-        setNotice(QStringLiteral("bridges_applied"));
+        setNotice(m_status.state == "off" ? QStringLiteral("bridges_saved")
+                                          : QStringLiteral("bridges_applied"));
     });
 }
 

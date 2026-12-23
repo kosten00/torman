@@ -1,5 +1,6 @@
 {
-  "%1 bridges configured": "%1 bridges configured",
+  "Bridges off (%1 saved)": "Bridges off (%1 saved)",
+  "Using %1 bridges": "Using %1 bridges",
   "%1: %2": "%1: %2",
   "About": "About",
   "Allow direct access to private IPv4 networks": "Allow direct access to private IPv4 networks",
@@ -76,7 +77,8 @@
   "The Torman daemon is not connected. Start the torman user service.": "The Torman daemon is not connected. Start the torman user service.",
   "The Torman daemon is not running.": "The Torman daemon is not running.",
   "The helper for transport %1 is not installed.": "The helper for transport %1 is not installed.",
-  "Those bridges are already in the list.": "Those bridges are already in the list.",
+  "Those bridges are already saved; bridge use is enabled.": "Those bridges are already saved; bridge use is enabled.",
+  "Bridge settings saved for the next connection.": "Bridge settings saved for the next connection.",
   "This removes all saved bridges. Tor is not changed until you apply the settings.": "This removes all saved bridges. Tor is not changed until you apply the settings.",
   "Tor control connection failed: %1": "Tor control connection failed: %1",
   "Tor could not bootstrap: %1": "Tor could not bootstrap: %1",
