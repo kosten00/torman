@@ -99,8 +99,8 @@ BarWidget {
     bar: root.bar
     text: root.barText
     tooltipText: root.tooltipText
-    active: root.vpnState !== "off"
-    activeColor: root.vpnState === "error" ? Commons.Color.urgent : Commons.Color.accent
+    active: root.vpnState === "on" || root.vpnState === "connecting"
+    activeColor: Commons.Color.accent
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         root.popupOpen = !root.popupOpen
@@ -134,6 +134,12 @@ BarWidget {
   Process {
     id: newnymProc
     command: [root.tormanPath, "newnym"]
+    onExited: function(exitCode, exitStatus) { root.poll() }
+  }
+
+  Process {
+    id: quitProc
+    command: [root.tormanPath, "quit"]
     onExited: function(exitCode, exitStatus) { root.poll() }
   }
 
@@ -180,9 +186,7 @@ BarWidget {
         Text {
           textFormat: Text.PlainText
           text: root.stateLabel
-          color: root.vpnState === "error"
-                 ? Commons.Color.urgent
-                 : root.vpnState === "on"
+          color: root.vpnState === "on"
                    ? Commons.Color.accent
                    : Commons.Color.popups.text
           font.family: Style.font.family
@@ -234,7 +238,7 @@ BarWidget {
         text: root.errorDetail.length > 0
               ? strings.t("errorPrefix").replace("%1", root.errorDetail)
               : strings.t("error")
-        color: Commons.Color.urgent
+        color: Commons.Color.popups.text
         font.family: Style.font.family
         font.pixelSize: Style.font.body
       }
@@ -260,6 +264,14 @@ BarWidget {
         bordered: true
         text: strings.t("openWindow")
         onClicked: root.openWindow()
+      }
+
+      Button {
+        width: panel.width
+        bordered: true
+        text: strings.t("quitApp")
+        enabled: !quitProc.running
+        onClicked: quitProc.running = true
       }
     }
   }

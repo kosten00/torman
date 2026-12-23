@@ -281,9 +281,9 @@ ApplicationWindow {
                     }
 
                     Label {
-                        objectName: "prototypeWarning"
+                        objectName: "directTrafficWarning"
                         Layout.fillWidth: true
-                        text: qsTr("Prototype: traffic protection has not been verified. Direct UDP and IPv6 expose your normal IP address.")
+                        text: qsTr("Direct UDP and IPv6 can expose your normal IP address.")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: win.colorOf("yellow", theme.foreground)

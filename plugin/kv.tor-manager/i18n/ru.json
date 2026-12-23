@@ -9,6 +9,7 @@
   "turnOff": "Выключить VPN",
   "newCircuit": "Новая цепь",
   "openWindow": "Открыть окно",
+  "quitApp": "Завершить Torman",
   "tooltipOff": "Tor VPN: выключен · ЛКМ — включить, ПКМ — меню",
   "tooltipConnecting": "Tor VPN: подключение… · ЛКМ — отменить",
   "tooltipOn": "Tor VPN: включён · ЛКМ — выключить, ПКМ — меню",

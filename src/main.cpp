@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
@@ -9,11 +10,16 @@
 #include <QJsonObject>
 #include <QKeySequence>
 #include <QLocalSocket>
+#include <QLocalServer>
+#include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QProcess>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTextStream>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 
@@ -138,6 +144,7 @@ void printHelp(QTextStream &out) {
         << "  torman apply [--json]          Apply saved bridges to running Tor\n"
         << "  torman logs                    Print recent Tor logs\n"
         << "  torman daemon                  Run the background daemon\n"
+        << "  torman quit                    Stop Tor, the daemon and the bar widget\n"
         << "  torman --version               Print the version\n"
         << "  torman --help                  Show this help\n";
 }
@@ -176,6 +183,40 @@ int runCli(int argc, char *argv[], const QStringList &arguments) {
                 printJson(object);
             else
                 printStatus(object);
+        }
+        return 0;
+    }
+
+    if (command == "quit") {
+        const CliResponse response = requestDaemon("shutdown", {}, 140000);
+        if (!response.ok) {
+            QTextStream(stderr) << "torman: cannot stop Tor: " << response.error
+                                << " " << response.result.value("detail").toString() << '\n';
+            return 1;
+        }
+        if (QProcess::execute(QStringLiteral("/usr/bin/systemctl"),
+                              {"--user", "stop", "torman.service"}) != 0) {
+            QTextStream(stderr) << "torman: could not stop the user service\n";
+            return 1;
+        }
+        QFile marker(Paths::runtimeDir() + QStringLiteral("/restart-ui"));
+        if (!marker.open(QIODevice::WriteOnly)) {
+            QTextStream(stderr) << "torman: cannot save restart state\n";
+            return 1;
+        }
+        marker.close();
+        QLocalSocket window;
+        window.connectToServer(Paths::runtimeDir() + QStringLiteral("/window.sock"));
+        if (window.waitForConnected(500)) {
+            window.write("quit\n");
+            window.flush();
+            window.waitForBytesWritten(500);
+        }
+        const QString omarchy = QStandardPaths::findExecutable("omarchy");
+        if (!omarchy.isEmpty()
+            && QProcess::execute(omarchy, {"plugin", "disable", "kv.tor-manager"}) != 0) {
+            QTextStream(stderr) << "torman: could not hide the bar widget\n";
+            return 1;
         }
         return 0;
     }
@@ -240,7 +281,7 @@ int runCli(int argc, char *argv[], const QStringList &arguments) {
 bool isCliCommand(const QString &command) {
     return command == "daemon" || command == "status" || command == "toggle" || command == "on"
         || command == "off" || command == "newnym" || command == "apply" || command == "logs"
-        || command == "help" || command == "version" || command == "--help" || command == "-h"
+        || command == "quit" || command == "help" || command == "version" || command == "--help" || command == "-h"
         || command == "--version" || command == "-v";
 }
 
@@ -266,6 +307,51 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("torman"));
     app.setApplicationDisplayName(QStringLiteral("Torman"));
     app.setApplicationVersion(QString::fromLatin1(kVersion));
+
+    // Keep GUI activation separate from the daemon socket: CLI and the bar
+    // can ask the existing window to come forward without starting another.
+    const bool lookMode = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    if (!lookMode && !Paths::ensureRuntimeDir()) {
+        QTextStream(stderr) << "torman: cannot create runtime directory\n";
+        return 1;
+    }
+    const QString restartMarker = Paths::runtimeDir() + QStringLiteral("/restart-ui");
+    if (!lookMode && QFile::exists(restartMarker)) {
+        if (QProcess::execute(QStringLiteral("/usr/bin/systemctl"),
+                              {"--user", "start", "torman.service"}) == 0) {
+            const QString omarchy = QStandardPaths::findExecutable("omarchy");
+            if (omarchy.isEmpty()
+                || QProcess::execute(omarchy, {"plugin", "enable", "kv.tor-manager"}) == 0)
+                QFile::remove(restartMarker);
+        }
+    }
+    QLockFile windowLock(Paths::runtimeDir() + QStringLiteral("/window.lock"));
+    QLocalServer windowServer;
+    const QString windowSocket = Paths::runtimeDir() + QStringLiteral("/window.sock");
+    if (!lookMode) {
+        if (!windowLock.tryLock(0)) {
+            for (int attempt = 0; attempt < 40; ++attempt) {
+                QLocalSocket socket;
+                socket.connectToServer(windowSocket);
+                if (socket.waitForConnected(100)) {
+                    socket.write("activate\n");
+                    socket.flush();
+                    socket.waitForBytesWritten(500);
+                    return 0;
+                }
+                QThread::msleep(50);
+            }
+            QTextStream(stderr) << "torman: existing window did not respond\n";
+            return 1;
+        }
+        QLocalServer::removeServer(windowSocket);
+        windowServer.setSocketOptions(QLocalServer::UserAccessOption);
+        if (!windowServer.listen(windowSocket)) {
+            QTextStream(stderr) << "torman: cannot listen for window activation: "
+                                << windowServer.errorString() << '\n';
+            return 1;
+        }
+    }
 
     // Matches the window to torman.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -294,6 +380,28 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl(QStringLiteral("qrc:/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    QObject::connect(&windowServer, &QLocalServer::newConnection, &app, [&windowServer, &engine] {
+        while (QLocalSocket *socket = windowServer.nextPendingConnection()) {
+            QObject::connect(socket, &QLocalSocket::readyRead, &engine, [socket, &engine] {
+                const QByteArray command = socket->readAll();
+                if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+                    if (command.startsWith("quit")) {
+                        window->close();
+                    } else {
+                        if (window->visibility() == QWindow::Minimized)
+                            window->showNormal();
+                        else
+                            window->show();
+                        window->raise();
+                        window->requestActivate();
+                    }
+                }
+                socket->disconnectFromServer();
+                socket->deleteLater();
+            });
+        }
+    });
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

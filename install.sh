@@ -10,10 +10,10 @@ case "${1:-}" in
         cat <<'HELP'
 Usage: ./install.sh [--yes]
 
-Install the experimental Torman prototype on Arch Linux / Omarchy.
+Install Torman on Arch Linux / Omarchy.
 Run as the desktop user, not as root, in an interactive terminal.
---yes accepts the experimental-software warning and pacman prompts.
-Existing custom Tor configurations are not migrated or overwritten.
+--yes accepts the installation notice and pacman prompts.
+Existing compatible Tor settings are kept and bridge lists are combined.
 HELP
         exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -31,10 +31,9 @@ command -v systemctl >/dev/null || { echo "systemd is required." >&2; exit 1; }
 systemctl --user show-environment >/dev/null || { echo "The systemd user session is unavailable." >&2; exit 1; }
 
 cat <<'WARNING'
-Torman is experimental. Its firewall transitions have not been verified
-against all traffic leaks. Do not rely on it for anonymity or safety.
-Tor does not support arbitrary UDP traffic.
-This installer modifies Tor and sudoers; it will refuse conflicting Tor settings.
+Torman installs Tor settings and limited sudo permissions.
+UDP and IPv6 may use a direct connection and reveal your normal IP address.
+Firewall transitions have not been verified against all traffic leaks.
 WARNING
 if (( ! yes )); then
     read -r -p "Continue? [y/N] " answer
@@ -43,9 +42,17 @@ fi
 
 packages=(base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland
           tor iptables openssl python sudo)
-pacman_args=(-Syu --needed)
-(( yes )) && pacman_args+=(--noconfirm)
-sudo pacman "${pacman_args[@]}" "${packages[@]}"
+missing=()
+for package in "${packages[@]}"; do
+    pacman -Qq "$package" >/dev/null 2>&1 || missing+=("$package")
+done
+if ((${#missing[@]})); then
+    pacman_args=(-Syu --needed)
+    (( yes )) && pacman_args+=(--noconfirm)
+    sudo pacman "${pacman_args[@]}" "${missing[@]}"
+else
+    echo "All required packages are already installed."
+fi
 
 if systemctl is-active --quiet tor; then
     echo "Tor is currently running. Stop it yourself and retry; it was not changed." >&2
@@ -62,6 +69,8 @@ tmp="$(mktemp -d)"
 changed_include=0
 changed_sudoers=0
 changed_torrc=0
+changed_config=0
+had_config=0
 committed=0
 had_include=0
 had_sudoers=0
@@ -79,6 +88,10 @@ cleanup() {
             if (( had_sudoers )); then sudo cp -a "$tmp/sudoers.original" "$sudoers" || true
             else sudo rm -f -- "$sudoers" || true; fi
         fi
+    fi
+    if (( ! committed && changed_config )); then
+        if (( had_config )); then cp -a "$tmp/config.original" "$config_dir/config.json" || true
+        else rm -f -- "$config_dir/config.json" || true; fi
     fi
     rm -rf -- "$tmp"
     exit "$result"
@@ -102,19 +115,23 @@ if sudo test -e "$sudoers"; then
     had_sudoers=1
     sudo cp -a "$sudoers" "$tmp/sudoers.original"
 fi
-# Avoid guessing how to merge existing bridges, ports, users or includes.
 grep -Fvx "$include_line" "$tmp/torrc.input" > "$tmp/torrc.base" || true
-grep -Eiv '^[[:space:]]*(User[[:space:]]+tor|DataDirectory[[:space:]]+/var/lib/tor)[[:space:]]*$' \
-    "$tmp/torrc.base" > "$tmp/torrc.filtered" || true
-mv "$tmp/torrc.filtered" "$tmp/torrc.base"
-if grep -Eiq '^[[:space:]]*[+/]?(%include|ControlPort|HashedControlPassword|CookieAuthentication|TransPort|DNSPort|VirtualAddrNetworkIPv4|AutomapHostsOnResolve|ClientTransportPlugin|UseBridges|Bridge|User|DataDirectory)([[:space:]]|$)' "$tmp/torrc.base"; then
-    echo "Existing Tor configuration has settings that require manual migration; no system files were changed." >&2
-    exit 1
-fi
+python3 "$root/scripts/prepare-existing-tor.py" "$tmp/torrc.base" "$config_dir/config.json" \
+    "$tmp/defaults" "$tmp/config.new"
 
 tor_uid="$(id -u tor)" || { echo "Tor system user is missing." >&2; exit 1; }
 python3 "$root/scripts/sudoers.py" "$username" "$tor_uid" > "$tmp/sudoers"
 visudo -cf "$tmp/sudoers"
+if ! sudo visudo -c > "$tmp/sudoers.before" 2>&1; then
+    # Existing unrelated files may have invalid permissions. Preserve them,
+    # and only proceed if the baseline contains no other reported problems.
+    if ! awk '/: parsed OK$/ {next} /: bad permissions, should be mode 0440$/ {next} {bad=1} END {exit bad}' "$tmp/sudoers.before"; then
+        cat "$tmp/sudoers.before" >&2
+        echo "Existing sudoers errors need manual attention." >&2
+        exit 1
+    fi
+    echo "Warning: existing sudoers files have incorrect permissions; they will not be modified." >&2
+fi
 
 install -d -m 700 "$config_dir"
 password_file="$config_dir/control-password"
@@ -134,18 +151,11 @@ unset password
 [[ "$hash" == 16:* ]] || { echo "Could not generate Tor control password hash." >&2; exit 1; }
 cat > "$tmp/include" <<EOF
 $marker
-User tor
-DataDirectory /var/lib/tor
 ControlPort 127.0.0.1:9051
 HashedControlPassword $hash
-VirtualAddrNetworkIPv4 198.18.0.0/15
-AutomapHostsOnResolve 1
-TransPort 127.0.0.1:9040
-DNSPort 127.0.0.1:5353
 EOF
-if [[ -x /usr/bin/obfs4proxy ]]; then
-    printf 'ClientTransportPlugin obfs4,meek_lite exec /usr/bin/obfs4proxy\n' >> "$tmp/include"
-else
+cat "$tmp/defaults" >> "$tmp/include"
+if [[ ! -x /usr/bin/obfs4proxy ]]; then
     echo "obfs4proxy is not installed. Direct Tor connections remain available;" >&2
     echo "install obfs4proxy from a trusted source and rerun this installer to use obfs4 bridges." >&2
 fi
@@ -168,10 +178,28 @@ sudo install -o root -g root -m 644 "$tmp/include" "$tor_include"
 sudo tor -f "$tmp/torrc.new" --verify-config
 changed_sudoers=1
 sudo install -o root -g root -m 440 "$tmp/sudoers" "$sudoers"
-sudo visudo -c
+sudo visudo -c > "$tmp/sudoers.after" 2>&1 || true
+sed '\|^/etc/sudoers.d/torman: parsed OK$|d' "$tmp/sudoers.before" > "$tmp/sudoers.before.filtered"
+sed '\|^/etc/sudoers.d/torman: parsed OK$|d' "$tmp/sudoers.after" > "$tmp/sudoers.after.filtered"
+if ! cmp -s "$tmp/sudoers.before.filtered" "$tmp/sudoers.after.filtered" \
+    || ! grep -Fxq '/etc/sudoers.d/torman: parsed OK' "$tmp/sudoers.after"; then
+    cat "$tmp/sudoers.after" >&2
+    echo "The global sudoers validation changed unexpectedly." >&2
+    exit 1
+fi
 changed_torrc=1
 sudo install -o root -g root -m 644 "$tmp/torrc.new" "$torrc"
 sudo tor -f "$torrc" --verify-config
+
+if [[ -f "$config_dir/config.json" ]]; then
+    had_config=1
+    cp -a "$config_dir/config.json" "$tmp/config.original"
+    config_backup="$(mktemp "$config_dir/config.json.backup.XXXXXXXX")"
+    cp -p "$config_dir/config.json" "$config_backup"
+    echo "Torman configuration backup: $config_backup"
+fi
+changed_config=1
+install -m 600 "$tmp/config.new" "$config_dir/config.json"
 
 cmake --install "$tmp/build" --prefix "$HOME/.local"
 plugin="$config_home/omarchy/plugins/kv.tor-manager"
@@ -196,7 +224,6 @@ if command -v omarchy >/dev/null; then
     fi
 fi
 cat <<'DONE'
-Installation completed. Torman is still experimental and must not be relied on
-for leak protection. The old tor-vpn widget and custom Tor configurations have
-not been migrated or removed. Launch Torman from the application menu.
+Installation completed. Direct UDP and IPv6 can expose your normal IP.
+The old tor-vpn widget has not been removed. Launch Torman from the application menu.
 DONE

@@ -1029,6 +1029,11 @@ private slots:
         QVERIFY2(response.ok, qPrintable(response.error));
         QTRY_VERIFY_WITH_TIMEOUT(readFile(helperLog).contains("systemctl stop tor"), 5000);
 
+        QVERIFY(write(helperLog, ""));
+        response = client.sendSync("shutdown", {}, 10000);
+        QVERIFY2(response.ok, qPrintable(response.error));
+        QVERIFY(readFile(helperLog).contains("systemctl stop tor"));
+
         client.disconnectFromDaemon();
         daemon.reset();
     }
@@ -1264,6 +1269,27 @@ private slots:
     }
 
     // ── CLI ─────────────────────────────────────────────────────────────
+    void guiReusesExistingWindow() {
+        QTemporaryDir dir;
+        EnvGuard env;
+        setOfflineEnv(env, dir.path());
+        env.set("QT_QPA_PLATFORM", "offscreen");
+        env.unset("OMARCHY_LOOK_SCREENSHOT");
+        const QString binary = QCoreApplication::applicationDirPath() + "/torman";
+        QProcess first;
+        first.start(binary, {"open"});
+        QVERIFY(first.waitForStarted(4000));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir.path() + "/run/window.sock"), 5000);
+        QProcess second;
+        second.start(binary, {"open"});
+        QVERIFY(second.waitForStarted(4000));
+        QVERIFY(second.waitForFinished(6000));
+        QCOMPARE(second.exitCode(), 0);
+        QCOMPARE(first.state(), QProcess::Running);
+        first.terminate();
+        QVERIFY(first.waitForFinished(3000));
+    }
+
     void cliStatusAndErrors() {
         QTemporaryDir dir;
         EnvGuard env;

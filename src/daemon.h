@@ -42,7 +42,7 @@ private:
     void appendLog(const QString &level, const QString &text);
 
     void enable();
-    void disable();
+    void disable(std::function<void(bool, const QString &)> done = {});
     void restartAfterConfigChange();
     void startFirewallAndTor(int generation);
     void runSteps(const QList<Step> &steps, int index, int generation,

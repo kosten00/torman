@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTime>
@@ -337,6 +338,16 @@ void TormanDaemon::handleRequest(QLocalSocket *socket, const QJsonObject &reques
     } else if (cmd == "off") {
         disable();
         reply(socket, id, true, m_status.toJson());
+    } else if (cmd == "shutdown") {
+        QPointer<QLocalSocket> client(socket);
+        disable([this, client, id](bool ok, const QString &error) {
+            if (!client)
+                return;
+            if (ok)
+                reply(client, id, true, m_status.toJson());
+            else
+                replyError(client, id, QStringLiteral("stop_failed"), error);
+        });
     } else if (cmd == "newnym") {
         if (!m_control.isConnected()) {
             replyError(socket, id, QStringLiteral("not_connected"));
@@ -568,7 +579,7 @@ void TormanDaemon::runSteps(const QList<Step> &steps, int index, int generation,
     process->start(sudoCommand(), QStringList{QStringLiteral("-n")} + step.argv);
 }
 
-void TormanDaemon::disable() {
+void TormanDaemon::disable(std::function<void(bool, const QString &)> done) {
     const int generation = ++m_generation;
     m_desiredOn = false;
     m_intentionalControlClose = true;
@@ -600,9 +611,11 @@ void TormanDaemon::disable() {
     add({"-X", "TOR_FILTER"});
     steps.append(Step{{ip6t, "-D", "OUTPUT", "-m", "comment", "--comment", "torman-ipv6", "-j", "DROP"}, false, {}});
     steps.append(Step{{systemctlCommand(), "stop", "tor"}, true, QStringLiteral("stop_tor")});
-    runSteps(steps, 0, generation, [this, generation](bool ok, const QString &error) {
+    runSteps(steps, 0, generation, [this, generation, done](bool ok, const QString &error) {
         if (!ok && generation == m_generation)
             setError(QStringLiteral("stop_failed"), error);
+        if (done)
+            done(ok, error);
     });
 }
 

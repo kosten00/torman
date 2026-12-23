@@ -43,7 +43,7 @@
   "Keyboard shortcuts": "Keyboard shortcuts",
   "Language": "Language",
   "Network": "Network",
-  "Prototype: traffic protection has not been verified. Direct UDP and IPv6 expose your normal IP address.": "Prototype: traffic protection has not been verified. Direct UDP and IPv6 expose your normal IP address.",
+  "Direct UDP and IPv6 can expose your normal IP address.": "Direct UDP and IPv6 can expose your normal IP address.",
   "Live output from the Tor process (last 500 lines).": "Live output from the Tor process (last 500 lines).",
   "Log": "Log",
   "Log copied to clipboard.": "Log copied to clipboard.",

@@ -43,7 +43,7 @@
   "Keyboard shortcuts": "Горячие клавиши",
   "Language": "Язык",
   "Network": "Сеть",
-  "Prototype: traffic protection has not been verified. Direct UDP and IPv6 expose your normal IP address.": "Прототип: защита трафика не проверена. Прямые UDP и IPv6 раскрывают ваш обычный IP-адрес.",
+  "Direct UDP and IPv6 can expose your normal IP address.": "Прямые UDP и IPv6 могут раскрывать ваш обычный IP-адрес.",
   "Live output from the Tor process (last 500 lines).": "Живой вывод процесса Tor (последние 500 строк).",
   "Log": "Журнал",
   "Log copied to clipboard.": "Журнал скопирован в буфер обмена.",
