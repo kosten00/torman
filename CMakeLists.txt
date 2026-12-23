@@ -35,6 +35,9 @@ set_tests_properties(torman_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscre
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
 install(TARGETS torman RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS uninstall.sh DESTINATION ${CMAKE_INSTALL_LIBEXECDIR} RENAME torman-uninstall)
+install(FILES scripts/remove-tor-include.py DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}
+        RENAME torman-remove-tor-include.py)
 install(FILES share/torman.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/torman.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/torman)

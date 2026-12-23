@@ -14,6 +14,8 @@ Install Torman on Arch Linux / Omarchy.
 Run as the desktop user, not as root, in an interactive terminal.
 --yes accepts the installation notice and pacman prompts.
 Existing compatible Tor settings are kept and bridge lists are combined.
+If obfs4proxy is missing or older than 0.0.14, AUR installation requires
+separate interactive confirmation, including when --yes is used.
 HELP
         exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -40,7 +42,7 @@ if (( ! yes )); then
     [[ "$answer" == y || "$answer" == Y ]] || exit 1
 fi
 
-packages=(base-devel cmake qt6-base qt6-declarative qt6-svg qt6-wayland
+packages=(base-devel cmake git qt6-base qt6-declarative qt6-svg qt6-wayland
           tor iptables openssl python sudo)
 missing=()
 for package in "${packages[@]}"; do
@@ -58,6 +60,36 @@ if systemctl is-active --quiet tor; then
     echo "Tor is currently running. Stop it yourself and retry; it was not changed." >&2
     exit 1
 fi
+
+if ! bash "$root/scripts/check-obfs4proxy"; then
+    echo "obfs4proxy 0.0.14 or newer is required for obfs4 bridges." >&2
+    echo "The obfs4proxy AUR package contains community-maintained build scripts." >&2
+    if [[ ! -t 0 ]]; then
+        echo "Run the installer in a terminal to approve its installation." >&2
+        exit 1
+    fi
+    read -r -p "Install or update obfs4proxy from the AUR? [y/N] " answer
+    if [[ "$answer" != y && "$answer" != Y ]]; then
+        echo "Installation cancelled; obfs4proxy was not changed." >&2
+        exit 1
+    fi
+    if command -v yay >/dev/null; then
+        yay -S -- obfs4proxy
+    else
+        (
+            build_dir="$(mktemp -d)"
+            trap 'rm -rf -- "$build_dir"' EXIT
+            git clone https://aur.archlinux.org/obfs4proxy.git "$build_dir/obfs4proxy"
+            cd "$build_dir/obfs4proxy"
+            makepkg -si
+        )
+    fi
+    if ! bash "$root/scripts/check-obfs4proxy"; then
+        echo "The installed obfs4proxy is still missing or too old." >&2
+        exit 1
+    fi
+fi
+
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 config_dir="$config_home/torman"
 torrc=/etc/tor/torrc
@@ -76,22 +108,27 @@ had_include=0
 had_sudoers=0
 cleanup() {
     local result=$?
+    local restore_failed=0
     trap - EXIT
     if (( ! committed && (changed_include || changed_sudoers || changed_torrc) )); then
         echo "Installation failed; restoring the previous system configuration." >&2
-        if (( changed_torrc )); then sudo cp -a "$tmp/torrc.original" "$torrc" || true; fi
+        if (( changed_torrc )); then sudo cp -a "$tmp/torrc.original" "$torrc" || restore_failed=1; fi
         if (( changed_include )); then
-            if (( had_include )); then sudo cp -a "$tmp/include.original" "$tor_include" || true
-            else sudo rm -f -- "$tor_include" || true; fi
+            if (( had_include )); then sudo cp -a "$tmp/include.original" "$tor_include" || restore_failed=1
+            else sudo rm -f -- "$tor_include" || restore_failed=1; fi
         fi
         if (( changed_sudoers )); then
-            if (( had_sudoers )); then sudo cp -a "$tmp/sudoers.original" "$sudoers" || true
-            else sudo rm -f -- "$sudoers" || true; fi
+            if (( had_sudoers )); then sudo cp -a "$tmp/sudoers.original" "$sudoers" || restore_failed=1
+            else sudo rm -f -- "$sudoers" || restore_failed=1; fi
         fi
     fi
     if (( ! committed && changed_config )); then
-        if (( had_config )); then cp -a "$tmp/config.original" "$config_dir/config.json" || true
-        else rm -f -- "$config_dir/config.json" || true; fi
+        if (( had_config )); then cp -a "$tmp/config.original" "$config_dir/config.json" || restore_failed=1
+        else rm -f -- "$config_dir/config.json" || restore_failed=1; fi
+    fi
+    if (( restore_failed )); then
+        echo "Automatic restore failed. Previous files are kept in: $tmp" >&2
+        exit 1
     fi
     rm -rf -- "$tmp"
     exit "$result"
@@ -155,10 +192,6 @@ ControlPort 127.0.0.1:9051
 HashedControlPassword $hash
 EOF
 cat "$tmp/defaults" >> "$tmp/include"
-if [[ ! -x /usr/bin/obfs4proxy ]]; then
-    echo "obfs4proxy is not installed. Direct Tor connections remain available;" >&2
-    echo "install obfs4proxy from a trusted source and rerun this installer to use obfs4 bridges." >&2
-fi
 cat "$tmp/torrc.base" > "$tmp/torrc.new"
 printf '\n%s\n' "$include_line" >> "$tmp/torrc.new"
 
@@ -166,13 +199,7 @@ cmake -S "$root" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$tmp/build" --parallel 2
 QT_QPA_PLATFORM=offscreen ctest --test-dir "$tmp/build" --output-on-failure --no-tests=error
 
-# Preserve a persistent backup before changing anything in /etc.
-backup="$(sudo mktemp -d /etc/tor/torman-backup-XXXXXXXX)"
-sudo cp -a "$torrc" "$backup/torrc"
-(( ! had_include )) || sudo cp -a "$tor_include" "$backup/torman.conf"
-(( ! had_sudoers )) || sudo cp -a "$sudoers" "$backup/sudoers"
-echo "System configuration backup: $backup"
-
+# Original system files in $tmp are used for rollback and removed on success.
 changed_include=1
 sudo install -o root -g root -m 644 "$tmp/include" "$tor_include"
 sudo tor -f "$tmp/torrc.new" --verify-config

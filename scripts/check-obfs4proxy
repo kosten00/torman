@@ -1,0 +1,8 @@
+#!/bin/bash
+# Torman supports obfs4proxy 0.0.14 and newer.
+set -euo pipefail
+binary="${1:-/usr/bin/obfs4proxy}"
+[[ -x "$binary" ]] || exit 1
+output="$(timeout 5 "$binary" -version 2>/dev/null)" || exit 1
+[[ "$output" =~ ^obfs4proxy[-[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)$ ]] || exit 1
+[[ "$(vercmp "${BASH_REMATCH[1]}" 0.0.14)" -ge 0 ]]

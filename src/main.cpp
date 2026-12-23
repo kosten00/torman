@@ -145,6 +145,7 @@ void printHelp(QTextStream &out) {
         << "  torman logs                    Print recent Tor logs\n"
         << "  torman daemon                  Run the background daemon\n"
         << "  torman quit                    Stop Tor, the daemon and the bar widget\n"
+        << "  torman remove                  Remove Torman and its settings\n"
         << "  torman --version               Print the version\n"
         << "  torman --help                  Show this help\n";
 }
@@ -166,6 +167,16 @@ int runCli(int argc, char *argv[], const QStringList &arguments) {
         QTextStream out(stdout);
         printHelp(out);
         return 0;
+    }
+    if (command == "remove") {
+        const QString script = QCoreApplication::applicationDirPath()
+            + QStringLiteral("/../libexec/torman-uninstall");
+        if (!QFile::exists(script)) {
+            QTextStream(stderr) << "torman: uninstaller is not installed\n";
+            return 1;
+        }
+        const int result = QProcess::execute(script, arguments.mid(1));
+        return result < 0 ? 1 : result;
     }
     if (command == "status") {
         const CliResponse response = requestDaemon("status");
@@ -281,7 +292,7 @@ int runCli(int argc, char *argv[], const QStringList &arguments) {
 bool isCliCommand(const QString &command) {
     return command == "daemon" || command == "status" || command == "toggle" || command == "on"
         || command == "off" || command == "newnym" || command == "apply" || command == "logs"
-        || command == "quit" || command == "help" || command == "version" || command == "--help" || command == "-h"
+        || command == "quit" || command == "remove" || command == "help" || command == "version" || command == "--help" || command == "-h"
         || command == "--version" || command == "-v";
 }
 
